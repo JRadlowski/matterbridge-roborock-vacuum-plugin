@@ -25,6 +25,7 @@ export class MapInfoListener implements AbstractMessageListener {
 
 	private readonly b01MapParser = new B01MapParser();
 	private pendingB01MapInfo: MapInfo | undefined;
+	private activeB01MapId: number | undefined;
 	private pendingV1MapInfo: MapInfo | undefined;
 
 	constructor(
@@ -156,6 +157,7 @@ export class MapInfoListener implements AbstractMessageListener {
 
 			const activeMap = mapList.find((m) => m.cur === true);
 			if (activeMap) {
+				this.activeB01MapId = activeMap.id;
 				this.onActiveMapChanged?.(activeMap.id);
 			}
 		} catch (err: unknown) {
@@ -184,11 +186,21 @@ export class MapInfoListener implements AbstractMessageListener {
 				return;
 			}
 
+			const mapInfo = this.pendingB01MapInfo ?? MapInfo.empty();
+			const resolvedMapId =
+				(b01Info.mapId !== undefined && (mapInfo.maps.length === 0 || mapInfo.maps.some((m) => m.id === b01Info.mapId))
+					? b01Info.mapId
+					: undefined) ??
+				this.activeB01MapId ??
+				mapInfo.maps[0]?.id ??
+				b01Info.mapId ??
+				0;
+
 			const roomMappings = b01Info.rooms.map((r) => ({
 				id: r.roomId,
 				iot_name_id: String(r.roomId),
 				tag: r.roomTypeId ?? 0,
-				iot_map_id: 0,
+				iot_map_id: resolvedMapId,
 				iot_name:
 					normalizeB01RoomName(r.roomName, r.roomTypeId, r.roomId) ||
 					this.rooms.find((rd) => rd.id === r.roomId)?.name ||
@@ -196,9 +208,10 @@ export class MapInfoListener implements AbstractMessageListener {
 				areaType: roomTypeIdToAreaTag(r.roomTypeId ?? 0),
 			}));
 
-			const mapInfo = this.pendingB01MapInfo ?? MapInfo.empty();
-			this.logger.debug(`[${this.duid}] MapInfoListener: B01 map binary parsed — ${b01Info.rooms.length} rooms`);
-			this.updateAreas(new RoomMap(roomMappings), mapInfo, b01Info.mapId ?? 0);
+			this.logger.debug(
+				`[${this.duid}] MapInfoListener: B01 map binary parsed — ${b01Info.rooms.length} rooms (mapId=${resolvedMapId})`,
+			);
+			this.updateAreas(new RoomMap(roomMappings), mapInfo, resolvedMapId);
 
 			if (b01Info.mapId !== undefined) {
 				this.onActiveMapChanged?.(b01Info.mapId);

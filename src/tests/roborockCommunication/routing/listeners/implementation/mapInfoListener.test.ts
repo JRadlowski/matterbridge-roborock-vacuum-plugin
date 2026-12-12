@@ -455,6 +455,66 @@ describe('MapInfoListener', () => {
 			);
 			expect(areasWithInvalidMapIds).toHaveLength(0);
 		});
+
+		it('should assign Q7 map list mapId (e.g. 1755690449) to parsed B01 rooms when enableMultipleMap is false', async () => {
+			// Reproduces real Q7 TF (sc05) bug where get_map_list returns a timestamp mapId (e.g. 1755690449)
+			// and rooms previously hardcoded iot_map_id=0, causing RoomMap.getRooms(..., false) to drop all rooms.
+			const logger = createMockLogger();
+			const listenerQ7 = new MapInfoListener(
+				DUID,
+				[],
+				areaService,
+				logger,
+				'roborock.vacuum.sc05',
+				'RCO9EP51300783',
+				undefined,
+				ProtocolVersion.B01,
+				true,
+				false, // enableMultipleMap = false
+			);
+			vi.spyOn(
+				(listenerQ7 as unknown as { b01MapParser: { parseRoomsFromEncryptedBinary: ReturnType<typeof vi.fn> } })
+					.b01MapParser,
+				'parseRoomsFromEncryptedBinary',
+			).mockReturnValue({
+				rooms: [
+					{ roomId: 10, roomName: 'Salon', roomTypeId: 2020, colorId: 1 },
+					{ roomId: 11, roomName: 'Łazienka', roomTypeId: 2020, colorId: 2 },
+					{ roomId: 12, roomName: 'Kuchnia', roomTypeId: 2020, colorId: 3 },
+					{ roomId: 13, roomName: 'Sypialnia', roomTypeId: 2010, colorId: 4 },
+				],
+				mapId: undefined,
+			});
+
+			// Step 1: Q7 get_map_list push sets pendingB01MapInfo with timestamp mapId
+			const mapListMsg = makeB01Message(DUID, (key) => {
+				if (key === Q7RequestCode.query_response) {
+					return JSON.stringify({
+						method: Q7RequestMethod.get_map_list,
+						data: { map_list: [{ id: 1755690449, name: 'Mapa1', cur: true }] },
+					});
+				}
+				return undefined;
+			});
+			await listenerQ7.onMessage(mapListMsg);
+
+			// Step 2: B01 binary map push arrives
+			const binaryMsg = makeB01Message(DUID, (key) => {
+				if (key === Protocol.map_response) return Buffer.from('mock');
+				return undefined;
+			});
+			await listenerQ7.onMessage(binaryMsg);
+
+			const calls = vi.mocked(areaService.applySupportedAreasResult).mock.calls;
+			expect(calls.length).toBeGreaterThan(0);
+			const result = calls[calls.length - 1][1] as unknown as {
+				supportedAreas: ServiceArea.Area[];
+				supportedMaps: ServiceArea.Map[];
+			};
+			expect(result.supportedMaps).toEqual([{ mapId: 1755690449, name: 'Mapa1' }]);
+			expect(result.supportedAreas).toHaveLength(4);
+			expect(result.supportedAreas.every((a) => a.mapId === 1755690449)).toBe(true);
+		});
 	});
 
 	describe('B01 binary parse — roomTypeId → areaType', () => {
