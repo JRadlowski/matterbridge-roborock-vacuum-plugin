@@ -1,10 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { OperationStatusCode } from '../../../../../roborockCommunication/enums/operationStatusCode.js';
 import { Q7RequestCode, Q7RequestMethod } from '../../../../../roborockCommunication/enums/Q7RequestCode.js';
 import { Q10RequestCode } from '../../../../../roborockCommunication/enums/Q10RequestCode.js';
 import { ResponseBody, ResponseMessage } from '../../../../../roborockCommunication/models/index.js';
 import { AbstractMessageHandler } from '../../../../../roborockCommunication/routing/handlers/abstractMessageHandler.js';
-import { B01StatusListener } from '../../../../../roborockCommunication/routing/listeners/implementation/b01StatusListener.js';
+import {
+	B01StatusListener,
+	q7StatusToOperationStatus,
+} from '../../../../../roborockCommunication/routing/listeners/implementation/b01StatusListener.js';
 import { asPartial, asType, createMockLogger } from '../../../../helpers/testUtils.js';
 
 function createMockHandler(): AbstractMessageHandler {
@@ -234,13 +238,43 @@ describe('B01StatusListener', () => {
 				await listener.onMessage(msg);
 				expect(handler.onError).toHaveBeenCalledWith(expect.objectContaining({ vacuumErrorCode: 7 }));
 			});
+
+			it('normalizes Q7 informational fault codes (>= 2000, e.g. 2105) to 0', async () => {
+				const msg = makeQ7Message(duid, { fault: 2105 });
+				await listener.onMessage(msg);
+				expect(handler.onError).toHaveBeenCalledWith(expect.objectContaining({ vacuumErrorCode: 0 }));
+			});
 		});
 
 		describe('status', () => {
-			it('calls handler.onStatusChanged with status', async () => {
-				const msg = makeQ7Message(duid, { status: 4 });
+			it('maps Q7 WorkStatusMapping status=4 (charging) to OperationStatusCode.Charging (8)', async () => {
+				const msg = makeQ7Message(duid, { status: 4, quantity: 100 });
 				await listener.onMessage(msg);
-				expect(handler.onStatusChanged).toHaveBeenCalledWith(expect.objectContaining({ status: 4 }));
+				expect(handler.onStatusChanged).toHaveBeenCalledWith(
+					expect.objectContaining({ status: OperationStatusCode.Charging }),
+				);
+				expect(handler.onBatteryUpdate).toHaveBeenCalledWith(
+					expect.objectContaining({ percentage: 100, deviceStatus: OperationStatusCode.Charging }),
+				);
+			});
+
+			it.each([
+				[0, OperationStatusCode.Sleeping],
+				[1, OperationStatusCode.Idle],
+				[2, OperationStatusCode.Paused],
+				[3, OperationStatusCode.ReturningDock],
+				[4, OperationStatusCode.Charging],
+				[5, OperationStatusCode.Cleaning],
+				[6, OperationStatusCode.Cleaning],
+				[7, OperationStatusCode.Cleaning],
+				[8, OperationStatusCode.Updating],
+				[9, OperationStatusCode.WashingTheMop],
+				[10, OperationStatusCode.Idle],
+				[11, OperationStatusCode.Sleeping],
+				[-1, OperationStatusCode.Unknown],
+				[999, OperationStatusCode.Unknown],
+			])('q7StatusToOperationStatus(%i) → %i', (wire, expected) => {
+				expect(q7StatusToOperationStatus(wire)).toBe(expected);
 			});
 		});
 

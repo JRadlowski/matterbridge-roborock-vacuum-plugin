@@ -28,6 +28,7 @@ export class AreaManagementService {
 	private lastActivelyCleaningState = new Map<string, boolean>();
 	private supportedAreaIndexMaps = new Map<string, RoomIndexMap>();
 	private areasListeners = new Map<string, (areas: ServiceArea.Area[], maps: ServiceArea.Map[]) => void>();
+	private initialAreasWaiters = new Map<string, (() => void)[]>();
 	private refreshIntervals = new Map<string, NodeJS.Timeout>();
 	private deviceRooms = new Map<string, RoomDto[]>();
 	private iotApi: RoborockIoTApi | undefined;
@@ -108,6 +109,9 @@ export class AreaManagementService {
 		this.supportedAreas.set(duid, supportedAreas);
 		const maps = this.supportedMaps.get(duid) ?? [];
 		this.areasListeners.get(duid)?.(supportedAreas, maps);
+		if (supportedAreas.length > 0) {
+			this.resolveInitialAreasWaiters(duid);
+		}
 	}
 
 	public setSupportedAreaIndexMap(duid: string, indexMap: RoomIndexMap): void {
@@ -287,12 +291,25 @@ export class AreaManagementService {
 
 	public async resolveInitialAreas(
 		duid: string,
+		asyncWaitTimeoutMs = 10_000,
 	): Promise<{ supportedAreas: ServiceArea.Area[]; supportedMaps: ServiceArea.Map[] }> {
 		this.logger.debug('AreaManagementService - resolveInitialAreas', duid);
 
 		try {
 			const mapInfo = await this.fetchAndApplyMapInfo(duid);
 			const originalActiveMapId = await this.fetchAndApplyRoomMap(duid, -1);
+
+			if (
+				this.getSupportedAreas(duid).length === 0 &&
+				this.serviceRouting &&
+				typeof this.serviceRouting.getMessageDispatcher === 'function' &&
+				!this.serviceRouting.getMessageDispatcher(duid).supportsMapQueryResponse
+			) {
+				this.logger.debug(
+					`AreaManagementService - waiting up to ${asyncWaitTimeoutMs}ms for async initial areas for ${duid}`,
+				);
+				await this.waitForAsyncAreas(duid, asyncWaitTimeoutMs);
+			}
 
 			if (this.enableMultipleMap && mapInfo && this.serviceRouting) {
 				for (const map of mapInfo.maps) {
@@ -325,6 +342,52 @@ export class AreaManagementService {
 		const supportedMaps = this.getSupportedMaps(duid);
 
 		return { supportedAreas, supportedMaps };
+	}
+
+	private waitForAsyncAreas(duid: string, timeoutMs: number): Promise<void> {
+		if (this.getSupportedAreas(duid).length > 0) {
+			return Promise.resolve();
+		}
+
+		return new Promise<void>((resolve) => {
+			let settled = false;
+			const onResolved = () => {
+				if (settled) return;
+				settled = true;
+				clearTimeout(timer);
+				resolve();
+			};
+			const timer = setTimeout(() => {
+				if (settled) return;
+				settled = true;
+				const waiters = this.initialAreasWaiters.get(duid);
+				if (waiters) {
+					const remaining = waiters.filter((cb) => cb !== onResolved);
+					if (remaining.length > 0) {
+						this.initialAreasWaiters.set(duid, remaining);
+					} else {
+						this.initialAreasWaiters.delete(duid);
+					}
+				}
+				this.logger.warn(
+					`AreaManagementService - timed out after ${timeoutMs}ms waiting for async initial areas for ${duid}`,
+				);
+				resolve();
+			}, timeoutMs);
+
+			const waiters = this.initialAreasWaiters.get(duid) ?? [];
+			waiters.push(onResolved);
+			this.initialAreasWaiters.set(duid, waiters);
+		});
+	}
+
+	private resolveInitialAreasWaiters(duid: string): void {
+		const waiters = this.initialAreasWaiters.get(duid);
+		if (!waiters) return;
+		this.initialAreasWaiters.delete(duid);
+		for (const resolve of waiters) {
+			resolve();
+		}
 	}
 
 	private sortSupportedAreasByMap(duid: string): void {
@@ -435,6 +498,9 @@ export class AreaManagementService {
 		this.lastActivelyCleaningState.clear();
 		this.supportedAreaIndexMaps.clear();
 		this.areasListeners.clear();
+		for (const duid of [...this.initialAreasWaiters.keys()]) {
+			this.resolveInitialAreasWaiters(duid);
+		}
 		this.deviceRooms.clear();
 		this.mapInfoCache.clear();
 		this.v1RoomResolutionCache.clear();

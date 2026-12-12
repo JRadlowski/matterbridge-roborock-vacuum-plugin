@@ -43,6 +43,59 @@ function q7WaterToV1(wire: number): number {
 }
 
 /**
+ * Converts B01 Q7 WorkStatusMapping wire values (from DPS 10001 prop.get / prop.post)
+ * to canonical OperationStatusCode values.
+ *
+ * Q7 WorkStatusMapping (per python-roborock b01_q7_code_mappings.py):
+ *   0  = sleeping           → OperationStatusCode.Sleeping (2)
+ *   1  = waiting_for_orders → OperationStatusCode.Idle (3)
+ *   2  = paused             → OperationStatusCode.Paused (10)
+ *   3  = docking            → OperationStatusCode.ReturningDock (6)
+ *   4  = charging           → OperationStatusCode.Charging (8)
+ *   5  = sweep_moping       → OperationStatusCode.Cleaning (5)
+ *   6  = sweep_moping_2     → OperationStatusCode.Cleaning (5)
+ *   7  = moping             → OperationStatusCode.Cleaning (5)
+ *   8  = updating           → OperationStatusCode.Updating (14)
+ *   9  = mop_cleaning       → OperationStatusCode.WashingTheMop (23)
+ *   10 = mop_airdrying      → OperationStatusCode.Idle (3)
+ *   11 = working_sleep      → OperationStatusCode.Sleeping (2)
+ */
+export function q7StatusToOperationStatus(wire: number): OperationStatusCode {
+	switch (wire) {
+		case 0:
+		case 11:
+			return OperationStatusCode.Sleeping;
+		case 1:
+		case 10:
+			return OperationStatusCode.Idle;
+		case 2:
+			return OperationStatusCode.Paused;
+		case 3:
+			return OperationStatusCode.ReturningDock;
+		case 4:
+			return OperationStatusCode.Charging;
+		case 5:
+		case 6:
+		case 7:
+			return OperationStatusCode.Cleaning;
+		case 8:
+			return OperationStatusCode.Updating;
+		case 9:
+			return OperationStatusCode.WashingTheMop;
+		default:
+			return OperationStatusCode.Unknown;
+	}
+}
+
+/**
+ * B01 Q7 informational status codes (>= 2000, e.g. 2102 cleaning_complete,
+ * 2103 cleaning_complete_docked, 2105 docked idle) are not hardware faults.
+ */
+function q7FaultToVacuumErrorCode(wire: number): number {
+	return wire >= 2000 ? 0 : wire;
+}
+
+/**
  * Handles B01 protocol (Q7/Q10) device status push messages.
  * Q10 sends individual DPS keys (121=state, 122=battery, 123=fan_power, 124=water_mode).
  * Q7 sends a JSON envelope at DPS key 10001 with method 'prop.get' or 'prop.post'.
@@ -167,11 +220,12 @@ export class B01StatusListener implements AbstractMessageListener {
 
 	private async handleQ7Props(data: Record<string, unknown>, handler: AbstractMessageHandler): Promise<void> {
 		if (data['fault'] !== undefined) {
-			await handler.onError(new VacuumError(this.duid, Number(data['fault']), DockErrorCode.None, undefined));
+			const faultCode = q7FaultToVacuumErrorCode(Number(data['fault']));
+			await handler.onError(new VacuumError(this.duid, faultCode, DockErrorCode.None, undefined));
 		}
 
 		if (data['status'] !== undefined) {
-			this.lastState = Number(data['status']);
+			this.lastState = q7StatusToOperationStatus(Number(data['status']));
 			const statusMsg = new StatusChangeMessage(
 				this.duid,
 				this.lastState,

@@ -1590,4 +1590,50 @@ describe('AreaManagementService', () => {
 			});
 		});
 	});
+
+	describe('resolveInitialAreas — B01 async map push waiting', () => {
+		it('waits for async setSupportedAreas push when dispatcher.supportsMapQueryResponse is false', async () => {
+			const duid = 'b01-duid';
+			mockMessageRoutingService.getMapInfo = vi.fn().mockResolvedValue(MapInfo.empty());
+			mockMessageRoutingService.getRoomMap = vi.fn().mockResolvedValue([]);
+			mockMessageRoutingService.getMessageDispatcher = vi.fn().mockReturnValue({
+				supportsMapQueryResponse: false,
+			});
+
+			const resolvePromise = areaService.resolveInitialAreas(duid, 2_000);
+
+			// Simulate asynchronous B01 binary map push arriving shortly after request
+			setTimeout(() => {
+				areaService.setSupportedMaps(duid, [{ mapId: 0, name: 'Map 0' }]);
+				areaService.setSupportedAreas(duid, [
+					{
+						areaId: 0,
+						mapId: 0,
+						areaInfo: {
+							locationInfo: { locationName: 'Salon', floorNumber: 0, areaType: null },
+							landmarkInfo: null,
+						},
+					},
+				]);
+			}, 20);
+
+			const result = await resolvePromise;
+			expect(result.supportedAreas).toHaveLength(1);
+			expect(result.supportedAreas[0].areaInfo.locationInfo?.locationName).toBe('Salon');
+			expect(result.supportedMaps).toEqual([{ mapId: 0, name: 'Map 0' }]);
+		});
+
+		it('times out cleanly without hanging when no async B01 push arrives', async () => {
+			const duid = 'b01-timeout-duid';
+			mockMessageRoutingService.getMapInfo = vi.fn().mockResolvedValue(MapInfo.empty());
+			mockMessageRoutingService.getRoomMap = vi.fn().mockResolvedValue([]);
+			mockMessageRoutingService.getMessageDispatcher = vi.fn().mockReturnValue({
+				supportsMapQueryResponse: false,
+			});
+
+			const result = await areaService.resolveInitialAreas(duid, 30);
+			expect(result.supportedAreas).toEqual([]);
+			expect(mockLogger.warn).toHaveBeenCalledWith(expect.stringContaining('timed out'));
+		});
+	});
 });

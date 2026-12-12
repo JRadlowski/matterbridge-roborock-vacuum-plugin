@@ -119,12 +119,18 @@ export class DeviceConfigurator {
 		);
 
 		roborockService.registerAreasListener(vacuum.duid, (areas, maps) => {
-			const routines = roborockService.getSupportedRoutines(vacuum.duid) ?? [];
-			const routineMap: ServiceArea.Map = { mapId: ROUTINE_MAP_ID, name: 'Routine' };
-			const allMaps = routines.length > 0 ? [...maps, routineMap] : maps;
-			robot.updateAttribute(ServiceArea.id, 'currentArea', null, this.log);
-			robot.updateAttribute(ServiceArea.id, 'supportedMaps', allMaps, this.log);
-			robot.updateAttribute(ServiceArea.id, 'supportedAreas', [...areas, ...routines], this.log);
+			void (async () => {
+				try {
+					const routines = roborockService.getSupportedRoutines(vacuum.duid) ?? [];
+					const routineMap: ServiceArea.Map = { mapId: ROUTINE_MAP_ID, name: 'Routine' };
+					const allMaps = routines.length > 0 ? [...maps, routineMap] : maps;
+					await robot.updateAttribute(ServiceArea.id, 'currentArea', null, this.log);
+					await robot.updateAttribute(ServiceArea.id, 'supportedMaps', allMaps, this.log);
+					await robot.updateAttribute(ServiceArea.id, 'supportedAreas', [...areas, ...routines], this.log);
+				} catch (err: unknown) {
+					this.log.error(`Failed to update ServiceArea attributes for ${vacuum.duid}: ${String(err)}`);
+				}
+			})();
 		});
 
 		const behaviorHandler = configureBehavior(

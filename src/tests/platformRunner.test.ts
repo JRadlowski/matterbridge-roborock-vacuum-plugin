@@ -43,6 +43,7 @@ function createRobotGetAttributeMock(
 	options: {
 		operationalState?: RvcOperationalState.OperationalState;
 		selectedAreas?: number[] | undefined;
+		currentMode?: number | undefined;
 	} = {},
 ) {
 	const operationalState = options.operationalState ?? RvcOperationalState.OperationalState.Docked;
@@ -51,6 +52,7 @@ function createRobotGetAttributeMock(
 	return (_clusterId: number, attribute: string): unknown => {
 		if (attribute === 'operationalState') return operationalState;
 		if (attribute === 'selectedAreas') return hasSelectedAreas ? selectedAreas : [];
+		if (attribute === 'currentMode') return options.currentMode;
 		return undefined;
 	};
 }
@@ -1303,6 +1305,38 @@ describe('PlatformRunner.updateRobotWithPayload', () => {
 			RvcOperationalState.Cluster.id,
 			'operationalState',
 			RvcOperationalState.OperationalState.Docked,
+			expect.anything(),
+		);
+	});
+
+	it('should reset RvcRunMode to Idle while keeping Charging when currentMode was Cleaning', async () => {
+		robot.getAttribute = mockRobotGetAttribute({
+			operationalState: RvcOperationalState.OperationalState.Charging,
+			currentMode: 2, // Cleaning
+		});
+
+		const statusMessage = {
+			duid: 'test-duid',
+			status: OperationStatusCode.Idle,
+			inCleaning: false,
+			inReturning: false,
+			inFreshState: false,
+			isLocating: false,
+			isExploring: false,
+			inWarmup: false,
+		};
+		await runner.updateRobotWithPayload({ type: NotifyMessageTypes.DeviceStatus, data: statusMessage });
+
+		expect(robot.updateAttribute).toHaveBeenCalledWith(
+			RvcRunMode.Cluster.id,
+			'currentMode',
+			1, // Idle
+			expect.anything(),
+		);
+		expect(robot.updateAttribute).toHaveBeenCalledWith(
+			RvcOperationalState.Cluster.id,
+			'operationalState',
+			RvcOperationalState.OperationalState.Charging,
 			expect.anything(),
 		);
 	});

@@ -94,6 +94,17 @@ export async function handleDeviceStatusUpdate(
 		resolvedState.runMode === RvcRunMode.ModeTag.Idle &&
 		resolvedState.operationalState === RvcOperationalState.OperationalState.Docked
 	) {
+		const idleRunMode = getRunningMode(RvcRunMode.ModeTag.Idle);
+		if (currentRunMode !== undefined && currentRunMode !== idleRunMode) {
+			platform.log.debug(`Device is still charging, resetting RvcRunMode to Idle while keeping Charging state`);
+			await applyResolvedStateUpdates(
+				robot,
+				{ ...resolvedState, operationalState: RvcOperationalState.OperationalState.Charging },
+				beforeSnapshot,
+				platform.log,
+			);
+			return false;
+		}
 		platform.log.debug(`Device is still charging, skipping Docked state update`);
 		return false;
 	}
