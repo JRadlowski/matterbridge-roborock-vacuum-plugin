@@ -146,6 +146,8 @@ function processValidData(homeInFo: HomeEntity): ProcessedData {
 			`Unknown Room ${randomInt(RANDOM_ROOM_MIN, RANDOM_ROOM_MAX)}`;
 
 		const mapId = room.iot_map_id;
+		// Matter LocationDescriptor.floorNumber is int16 (-32768..32767); B01 Q7 mapIds can be Unix timestamps (uint32).
+		const floorNumber = mapId >= -32768 && mapId <= 32767 ? mapId : 0;
 
 		areaInfos.set(index, { roomId: room.id, mapId: mapId, roomName: locationName });
 		roomInfos.set(`${room.id}-${room.iot_map_id}`, { areaId: index, mapId: room.iot_map_id, roomName: locationName });
@@ -156,7 +158,7 @@ function processValidData(homeInFo: HomeEntity): ProcessedData {
 			areaInfo: {
 				locationInfo: {
 					locationName: locationName,
-					floorNumber: mapId,
+					floorNumber,
 					areaType: populateAreaNamespaceTag(room),
 				},
 				landmarkInfo: null,
